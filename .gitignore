@@ -1,0 +1,9 @@
+# Chave privada e certificado: NUNCA versionar chave privada, nem em lab.
+# Sao gerados pelo setup.sh (ou pelo openssl do README) em cada maquina.
+key.pem
+certificate.pem
+
+# Capturas de trafego (.pcap) e artefatos de execucao
+captures/
+__pycache__/
+*.pyc
