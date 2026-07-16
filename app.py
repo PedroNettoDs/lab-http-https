@@ -159,6 +159,19 @@ def rodar_http():
 def rodar_https():
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(certfile=CERT_FILE, keyfile=KEY_FILE)
+
+    # --- Decriptacao no Wireshark (opcional, so para o laboratorio) ---------
+    # Nosso TLS usa ECDHE/TLS 1.3 (forward secrecy): a chave privada key.pem
+    # NAO decripta o trafego capturado. Para decriptar, o Wireshark precisa das
+    # CHAVES DE SESSAO. Se a variavel SSLKEYLOGFILE estiver definida, o servidor
+    # grava essas chaves nela (formato NSS Key Log) para cada conexao HTTPS.
+    #   Ative com:  sudo env SSLKEYLOGFILE="$PWD/sslkeys.log" python3 app.py
+    # Esse arquivo e SENSIVEL (permite decriptar o trafego) -> nao versionar.
+    keylog = os.environ.get("SSLKEYLOGFILE")
+    if keylog:
+        ctx.keylog_filename = keylog
+        print(f"[TLS] Chaves de sessao sendo gravadas em: {keylog}", flush=True)
+
     app.run(host="0.0.0.0", port=443, ssl_context=ctx, threaded=True,
             debug=False, use_reloader=False)
 

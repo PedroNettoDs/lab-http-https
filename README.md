@@ -22,6 +22,8 @@ certificate.pem   Certificado auto-assinado (gerado pelo setup.sh)
 key.pem           Chave privada do certificado (gerada pelo setup.sh)
 setup.sh          Instala dependências e gera o certificado
 capture.sh        Roda o tcpdump e salva .pcap para abrir no Wireshark
+.env.example      Modelo de configuração (VM_IP, IFACE) — versionado
+.env              Sua config local (cópia de .env.example) — fora do git
 README.md         Este guia
 ```
 
@@ -56,10 +58,17 @@ ip -br addr        # lista as interfaces e IPs
 
 Anote o IP da interface bridged (neste guia usamos **`192.168.1.100`**). Se o seu IP for outro, use o seu em todos os comandos abaixo.
 
-Para o certificado bater com o IP, exporte antes de rodar o setup:
+Configure esse IP **uma vez** no arquivo `.env` (o `setup.sh` e o `capture.sh` leem dele):
 
 ```bash
-export VM_IP=192.168.1.100
+cp .env.example .env
+nano .env            # ajuste VM_IP=<ip-da-sua-vm> e, se quiser, IFACE=<interface>
+```
+
+O `.env` fica fora do git (é config da sua máquina). A ordem de prioridade é: **variável de ambiente > `.env` > padrão**. Ou seja, dá pra sobrescrever pontualmente sem editar o arquivo:
+
+```bash
+VM_IP=192.168.1.50 ./setup.sh
 ```
 
 ### 1.2 Copiar os arquivos para a VM
@@ -115,6 +124,27 @@ A cada login, o console mostra um log:
 ```
 
 Deixe este terminal aberto.
+
+### Como parar o servidor
+
+O `setup.sh` **não** roda nenhum serviço — ele só prepara o ambiente e termina sozinho. Quem fica rodando é o `sudo python3 app.py`. Para encerrá-lo:
+
+- **No mesmo terminal:** pressione **Ctrl+C**. Isso derruba os dois servidores (HTTP e HTTPS) de uma vez, porque o HTTP roda numa thread-daemon do mesmo processo.
+
+- **Se perdeu o terminal / rodou em segundo plano:** localize e finalize o processo.
+
+  ```bash
+  # ver quem esta ocupando as portas 80 e 443
+  sudo ss -ltnp | grep -E ':80|:443'
+
+  # conferir o processo do app antes de matar
+  pgrep -af "python3 app.py"
+
+  # encerrar
+  sudo pkill -f "python3 app.py"
+  ```
+
+Para parar a **captura** (`capture.sh` / `tcpdump`), também é **Ctrl+C** no terminal da captura — o `.pcap` é fechado e fica salvo em `captures/`.
 
 ---
 
@@ -213,6 +243,70 @@ wireshark captures/http_https_AAAAMMDD_HHMMSS.pcap
 
 ---
 
+## Bônus — Decriptar o HTTPS no Wireshark
+
+Até aqui o HTTPS aparece como `Application Data` ilegível. Dá para **decriptá-lo no Wireshark**, mas com um detalhe conceitual importante.
+
+### Por que a chave privada (`key.pem`) NÃO basta
+
+O certificado é EC P-256 e negocia **ECDHE** (TLS 1.2) ou **TLS 1.3** — ambos com *forward secrecy*: cada conexão gera chaves efêmeras que **não derivam** da `key.pem`. Entregar a chave privada ao Wireshark **não decripta** a captura (isso só funcionaria com cifras RSA antigas, sem forward secrecy). É justamente o que torna o HTTPS moderno resistente.
+
+A saída é dar ao Wireshark as **chaves de sessão** de uma das pontas, no formato *NSS Key Log* (`SSLKEYLOGFILE`).
+
+### 1. Gerar o arquivo de chaves de sessão
+
+**Opção A — pelo servidor (recomendada neste lab).** O `app.py` grava as chaves se a variável `SSLKEYLOGFILE` estiver definida. Suba o servidor assim (o `env` garante que a variável sobreviva ao `sudo`):
+
+```bash
+sudo env SSLKEYLOGFILE="$PWD/sslkeys.log" python3 app.py
+```
+
+Cada acesso HTTPS passa a acrescentar linhas em `sslkeys.log`.
+
+**Opção B — pelo cliente (navegador/curl).** Não precisa mudar o servidor; quem loga registra as chaves:
+
+```bash
+# navegador (feche o Firefox e reabra a partir deste comando)
+SSLKEYLOGFILE=~/sslkeys.log firefox
+
+# ou via curl
+SSLKEYLOGFILE=~/sslkeys.log curl -k https://192.168.1.100/login-https -d "username=admin&password=123456"
+```
+
+> O `.pcap` e o `sslkeys.log` precisam estar **na mesma máquina** para o Wireshark decriptar. Mais simples: capture (`capture.sh https`) e rode o servidor na VM, e abra os dois na VM — ou copie ambos com `scp` para onde estiver o Wireshark.
+
+### 2. Capturar e gerar tráfego
+
+Com o servidor já registrando as chaves, em outro terminal:
+
+```bash
+./capture.sh https        # captura na porta 443
+```
+
+Faça o login HTTPS (navegador ou `curl -k ...`) e pare a captura com **Ctrl+C**.
+
+### 3. Apontar o Wireshark para as chaves
+
+**Edit → Preferences → Protocols → TLS → (Pre)-Master-Secret log filename** → selecione o `sslkeys.log` → **OK**.
+
+### 4. Ver as credenciais decriptadas
+
+1. Abra o `.pcap`.
+2. Filtro de exibição: `http` (o Wireshark agora remonta o HTTP de dentro do TLS).
+3. Ache o `POST /login-https` → **botão direito → Follow → HTTP Stream**.
+4. Aparece o corpo **em texto puro**, decriptado a partir da captura criptografada:
+   ```
+   POST /login-https HTTP/1.1
+   ...
+   username=admin&password=123456
+   ```
+
+Para provar o ponto: limpe o campo `sslkeys.log` nas preferências e reabra — volta a ser `Application Data` ilegível.
+
+> **Por que isso não quebra o HTTPS na vida real?** As chaves de sessão só existem nas pontas (cliente e servidor). Um atacante no meio do caminho **não** as tem — ele só captura o `Application Data`. Aqui você decripta porque **controla uma das pontas** do laboratório. O `sslkeys.log` é sensível: quem o tiver decripta a captura, então trate-o como segredo (ele está no `.gitignore`).
+
+---
+
 ## O que o laboratório demonstra
 
 | Aspecto | HTTP (porta 80) | HTTPS (porta 443) |
@@ -232,8 +326,8 @@ wireshark captures/http_https_AAAAMMDD_HHMMSS.pcap
 O `setup.sh` já faz isso, mas se precisar refazer à mão (validade de **365 dias**):
 
 ```bash
-# Ed25519: arquivos minusculos (~645 bytes no total), modernos e seguros em TLS 1.3
-openssl req -x509 -newkey ed25519 \
+# EC P-256: ~850 bytes no total (bem menor que RSA 2048) e compativel com todos os navegadores
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
   -keyout key.pem -out certificate.pem \
   -days 365 -nodes \
   -subj "/CN=192.168.1.100" \
@@ -241,7 +335,7 @@ openssl req -x509 -newkey ed25519 \
 chmod 600 key.pem
 ```
 
-> **Por que os arquivos são tão pequenos?** O tamanho vem do algoritmo da chave, não do laboratório. Ed25519 gera `key.pem` com uma única linha de base64 e `certificate.pem` com poucas linhas — bem menor que RSA 2048 (que ficava em ~3 KB no total), sem perder segurança. Se algum navegador antigo recusar Ed25519, troque `-newkey ed25519` por `-newkey ec -pkeyopt ec_paramgen_curve:prime256v1` (EC P-256, também pequeno e de compatibilidade máxima).
+> **Por que EC P-256 e não algo menor?** O tamanho do certificado vem do algoritmo da chave. EC P-256 já deixa os arquivos bem menores que RSA 2048 (~850 bytes contra ~3 KB no total) **sem perder compatibilidade** — funciona em TLS 1.2 e 1.3 em qualquer navegador. O Ed25519 seria menor ainda (~645 bytes), mas **o Firefox recusa certificado Ed25519** e devolve `SSL_ERROR_NO_CYPHER_OVERLAP` no handshake; por isso o padrão do laboratório é EC P-256.
 
 Conferir o certificado gerado:
 
@@ -258,6 +352,7 @@ openssl x509 -in certificate.pem -noout -subject -dates -ext subjectAltName
 | `Permission denied` ao subir | Portas 80/443 exigem root | Use `sudo python3 app.py` |
 | `Address already in use` | Outra coisa usa a porta 80/443 | `sudo ss -ltnp | grep -E ':80|:443'` e finalize o processo |
 | Navegador bloqueia o HTTPS | Certificado auto-assinado | **Esperado** — aceite/avance o aviso, ou use `curl -k` |
+| `SSL_ERROR_NO_CYPHER_OVERLAP` (Firefox) | Certificado com algoritmo que o navegador não aceita (ex.: Ed25519) | Regere o certificado como **EC P-256** (comando acima) e reinicie o `app.py` — é o padrão do `setup.sh` |
 | Host não acessa a VM | Rede bridge / firewall | `ping 192.168.1.100`; confira o IP com `ip -br addr`; verifique o `ufw` |
 | `.pcap` vazio | Interface errada no tcpdump | Use `-i any` ou a interface correta (`ip -br addr`) |
 | `ModuleNotFoundError: flask` | Dependência não instalada | Rode `./setup.sh` (usa `apt install python3-flask`) |

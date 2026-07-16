@@ -3,6 +3,12 @@
 key.pem
 certificate.pem
 
+# Config local da maquina (IP da VM, interface). Modelo em .env.example
+.env
+
+# Chaves de sessao TLS (SSLKEYLOGFILE): decriptam a captura -> tratar como segredo
+sslkeys.log
+
 # Capturas de trafego (.pcap) e artefatos de execucao
 captures/
 __pycache__/

@@ -8,7 +8,7 @@
 #   ./capture.sh http       # captura apenas HTTP  (porta 80)
 #   ./capture.sh https      # captura apenas HTTPS (porta 443)
 #
-# Escolher a interface (padrao: "any", captura todas):
+# A interface pode vir do arquivo .env (IFACE=...) ou da variavel de ambiente:
 #   IFACE=enp1s0 ./capture.sh
 #
 # Rode em um terminal ANTES de fazer o login no navegador/curl.
@@ -18,7 +18,14 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-IFACE="${IFACE:-any}"     # interface de rede; use "ip -br addr" para listar
+# ---- Configuracao (IFACE) ------------------------------------------------
+# Prioridade: variavel de ambiente > arquivo .env > valor padrao ("any").
+_CLI_IFACE="${IFACE:-}"
+if [ -f .env ]; then
+    set -a; . ./.env; set +a
+fi
+IFACE="${_CLI_IFACE:-${IFACE:-any}}"     # interface de rede; liste com "ip -br addr"
+
 MODE="${1:-both}"         # http | https | both
 OUTDIR="./captures"
 mkdir -p "$OUTDIR"
